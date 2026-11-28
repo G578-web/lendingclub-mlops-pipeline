@@ -1,0 +1,16 @@
+apiVersion: 1
+
+datasources:
+  - name: PostgreSQL
+    uid: postgres-dsp
+    type: postgres
+    url: db:5432
+    database: dsp_predictions
+    user: dsp_admin
+    secureJsonData:
+      password: dsp_password
+    jsonData:
+      sslmode: disable
+      postgresVersion: 1700
+      database: dsp_predictions
+    isDefault: true

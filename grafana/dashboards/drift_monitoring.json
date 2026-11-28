@@ -1,0 +1,164 @@
+{
+    "id": null,
+    "uid": "drift-monitoring",
+    "title": "Drift & Prediction Monitoring",
+    "tags": ["dsp", "drift", "ml"],
+    "timezone": "browser",
+    "refresh": "10s",
+    "time": {
+      "from": "now-3h",
+      "to": "now"
+    },
+    "panels": [
+      {
+        "id": 1,
+        "title": "int_rate — Serving Mean vs Training Baseline",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+        "datasource": { "type": "postgres", "uid": "postgres-dsp" },
+        "targets": [
+          {
+            "rawSql": "SELECT $__timeGroupAlias(created_at, '1m'), AVG(int_rate) AS serving_mean, (SELECT mean FROM training_stats WHERE feature_name = 'int_rate' AND feature_type = 'numerical' ORDER BY created_at DESC LIMIT 1) AS training_baseline FROM predictions WHERE $__timeFilter(created_at) GROUP BY 1 ORDER BY 1",
+            "format": "time_series",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2 }
+          },
+          "overrides": [
+            {
+              "matcher": { "id": "byName", "options": "serving_mean" },
+              "properties": [{ "id": "color", "value": { "fixedColor": "blue", "mode": "fixed" } }]
+            },
+            {
+              "matcher": { "id": "byName", "options": "training_baseline" },
+              "properties": [
+                { "id": "color", "value": { "fixedColor": "orange", "mode": "fixed" } },
+                { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [8, 8] } }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": 2,
+        "title": "annual_inc — Serving Mean vs Training Baseline",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+        "datasource": { "type": "postgres", "uid": "postgres-dsp" },
+        "targets": [
+          {
+            "rawSql": "SELECT $__timeGroupAlias(created_at, '1m'), AVG(annual_inc) AS serving_mean, (SELECT mean FROM training_stats WHERE feature_name = 'annual_inc' AND feature_type = 'numerical' ORDER BY created_at DESC LIMIT 1) AS training_baseline FROM predictions WHERE $__timeFilter(created_at) GROUP BY 1 ORDER BY 1",
+            "format": "time_series",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2 }
+          },
+          "overrides": [
+            {
+              "matcher": { "id": "byName", "options": "serving_mean" },
+              "properties": [{ "id": "color", "value": { "fixedColor": "blue", "mode": "fixed" } }]
+            },
+            {
+              "matcher": { "id": "byName", "options": "training_baseline" },
+              "properties": [
+                { "id": "color", "value": { "fixedColor": "orange", "mode": "fixed" } },
+                { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [8, 8] } }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": 3,
+        "title": "term=60 Share — Serving vs Training Baseline (categorical drift)",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+        "datasource": { "type": "postgres", "uid": "postgres-dsp" },
+        "targets": [
+          {
+            "rawSql": "SELECT $__timeGroupAlias(created_at, '1m'), AVG(CASE WHEN term = 60 THEN 1.0 ELSE 0.0 END) AS serving_share_term60, (SELECT frequency FROM training_stats WHERE feature_name = 'term' AND category = '60' ORDER BY created_at DESC LIMIT 1) AS baseline_share_term60 FROM predictions WHERE $__timeFilter(created_at) GROUP BY 1 ORDER BY 1",
+            "format": "time_series",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percentunit",
+            "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2 }
+          },
+          "overrides": [
+            {
+              "matcher": { "id": "byName", "options": "serving_share_term60" },
+              "properties": [{ "id": "color", "value": { "fixedColor": "blue", "mode": "fixed" } }]
+            },
+            {
+              "matcher": { "id": "byName", "options": "baseline_share_term60" },
+              "properties": [
+                { "id": "color", "value": { "fixedColor": "orange", "mode": "fixed" } },
+                { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [8, 8] } }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": 4,
+        "title": "Predicted 'Fully Paid' Rate Over Time",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+        "datasource": { "type": "postgres", "uid": "postgres-dsp" },
+        "targets": [
+          {
+            "rawSql": "SELECT $__timeGroupAlias(created_at, '1m'), AVG(prediction::float) AS predicted_paid_rate FROM predictions WHERE $__timeFilter(created_at) GROUP BY 1 ORDER BY 1",
+            "format": "time_series",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percentunit",
+            "min": 0,
+            "max": 1,
+            "custom": { "drawStyle": "line", "fillOpacity": 20, "lineWidth": 2 },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                { "color": "red", "value": null },
+                { "color": "green", "value": 0.2 },
+                { "color": "red", "value": 0.8 }
+              ]
+            },
+            "color": { "mode": "thresholds" }
+          }
+        }
+      },
+      {
+        "id": 5,
+        "title": "Predicted 'Fully Paid' Rate by Model Version (before/after retrain)",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+        "datasource": { "type": "postgres", "uid": "postgres-dsp" },
+        "targets": [
+          {
+            "rawSql": "SELECT $__timeGroupAlias(created_at, '1m'), model_version AS metric, AVG(prediction::float) AS value FROM predictions WHERE $__timeFilter(created_at) GROUP BY 1, model_version ORDER BY 1",
+            "format": "time_series",
+            "refId": "A"
+          }
+        ],
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percentunit",
+            "min": 0,
+            "max": 1,
+            "custom": { "drawStyle": "line", "fillOpacity": 10, "lineWidth": 2 }
+          }
+        }
+      }
+    ]
+}

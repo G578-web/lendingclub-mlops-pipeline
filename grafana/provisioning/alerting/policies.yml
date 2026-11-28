@@ -1,0 +1,14 @@
+apiVersion: 1
+
+# Route alerts to the right Teams channel based on the `channel` label.
+policies:
+  - orgId: 1
+    receiver: Data Quality Alerts
+    group_by: ['grafana_folder', 'alertname']
+    routes:
+      - receiver: Data Quality Alerts
+        object_matchers:
+          - ['channel', '=', 'data_quality']
+      - receiver: ML Alerts
+        object_matchers:
+          - ['channel', '=', 'ml']

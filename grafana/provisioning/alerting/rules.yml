@@ -1,0 +1,154 @@
+apiVersion: 1
+
+groups:
+  # ---- Data quality alerts -> Data Quality Alerts Teams channel ----
+  - orgId: 1
+    name: Data Quality
+    folder: DSP Alerts
+    interval: 1m
+    rules:
+      - uid: dsp_all_rows_invalid
+        title: All ingested rows invalid
+        condition: C
+        for: 0m
+        labels:
+          channel: data_quality
+          severity: critical
+        annotations:
+          summary: An ingestion batch had 100% invalid rows in the last 10 minutes.
+        noDataState: OK
+        execErrState: OK
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: postgres-dsp
+            model:
+              datasource: { type: postgres, uid: postgres-dsp }
+              rawSql: "SELECT COALESCE(MAX(invalid_rows::float / NULLIF(total_rows, 0)), 0) AS v FROM ingestion_stats WHERE ingested_at > now() - interval '10 minutes'"
+              format: table
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B, datasource: { type: __expr__, uid: __expr__ } }
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              datasource: { type: __expr__, uid: __expr__ }
+              conditions:
+                - evaluator: { type: gt, params: [0.99] }
+
+      - uid: dsp_high_invalid_rate
+        title: High invalid-row rate
+        condition: C
+        for: 0m
+        labels:
+          channel: data_quality
+          severity: warning
+        annotations:
+          summary: More than 50% of ingested rows were invalid on average over the last 15 minutes.
+        noDataState: OK
+        execErrState: OK
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: postgres-dsp
+            model:
+              datasource: { type: postgres, uid: postgres-dsp }
+              rawSql: "SELECT COALESCE(AVG(invalid_rows::float / NULLIF(total_rows, 0)), 0) AS v FROM ingestion_stats WHERE ingested_at > now() - interval '15 minutes'"
+              format: table
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B, datasource: { type: __expr__, uid: __expr__ } }
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              datasource: { type: __expr__, uid: __expr__ }
+              conditions:
+                - evaluator: { type: gt, params: [0.5] }
+
+  # ---- Drift / prediction alerts -> ML Alerts Teams channel ----
+  - orgId: 1
+    name: Drift and Predictions
+    folder: DSP Alerts
+    interval: 1m
+    rules:
+      - uid: dsp_constant_predictions
+        title: Model outputting constant predictions
+        condition: C
+        for: 0m
+        labels:
+          channel: ml
+          severity: warning
+        annotations:
+          summary: The model has predicted a single class for all recent inputs (>=20 predictions, zero variance).
+        noDataState: OK
+        execErrState: OK
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: postgres-dsp
+            model:
+              datasource: { type: postgres, uid: postgres-dsp }
+              rawSql: "SELECT CASE WHEN COUNT(*) >= 20 AND COALESCE(STDDEV(prediction::float), 0) = 0 THEN 1 ELSE 0 END AS v FROM predictions WHERE created_at > now() - interval '10 minutes'"
+              format: table
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B, datasource: { type: __expr__, uid: __expr__ } }
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              datasource: { type: __expr__, uid: __expr__ }
+              conditions:
+                - evaluator: { type: gt, params: [0.5] }
+
+      - uid: dsp_int_rate_drift
+        title: Significant int_rate drift from training baseline
+        condition: C
+        for: 0m
+        labels:
+          channel: ml
+          severity: warning
+        annotations:
+          summary: The serving int_rate mean has drifted more than 25% from the training baseline over the last 15 minutes.
+        noDataState: OK
+        execErrState: OK
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: postgres-dsp
+            model:
+              datasource: { type: postgres, uid: postgres-dsp }
+              rawSql: "SELECT COALESCE(ABS(AVG(int_rate) - (SELECT mean FROM training_stats WHERE feature_name='int_rate' AND feature_type='numerical' ORDER BY created_at DESC LIMIT 1)) / NULLIF((SELECT mean FROM training_stats WHERE feature_name='int_rate' AND feature_type='numerical' ORDER BY created_at DESC LIMIT 1), 0), 0) AS v FROM predictions WHERE created_at > now() - interval '15 minutes'"
+              format: table
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model: { type: reduce, expression: A, reducer: last, refId: B, datasource: { type: __expr__, uid: __expr__ } }
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              datasource: { type: __expr__, uid: __expr__ }
+              conditions:
+                - evaluator: { type: gt, params: [0.25] }

@@ -1,0 +1,21 @@
+apiVersion: 1
+
+# Two Microsoft Teams contact points, one per alert channel.
+# The webhook URLs come from the environment (set them in .env).
+contactPoints:
+  - orgId: 1
+    name: Data Quality Alerts
+    receivers:
+      - uid: dsp_data_quality_teams
+        type: teams
+        settings:
+          url: $__env{TEAMS_WEBHOOK_URL}
+        disableResolveMessage: false
+  - orgId: 1
+    name: ML Alerts
+    receivers:
+      - uid: dsp_ml_alerts_teams
+        type: teams
+        settings:
+          url: $__env{ML_ALERTS_WEBHOOK_URL}
+        disableResolveMessage: false
