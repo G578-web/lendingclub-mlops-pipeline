@@ -1,0 +1,8 @@
+fastapi==0.135.2
+uvicorn==0.34.0
+sqlalchemy==2.0.40
+psycopg2-binary==2.9.10
+joblib==1.4.2
+scikit-learn==1.6.1
+pandas==2.2.3
+mlflow==3.14.0
