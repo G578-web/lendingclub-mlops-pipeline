@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.env
+.venv/
+venv/
+
+# Pytest
+.pytest_cache/
+.coverage
+
+# Data files — generated at runtime, not committed
+data/raw_data/*.csv
+data/good_data/
+data/bad_data/
+data/archived_data/
+data/.prediction_state.json
+
+# Airflow logs
+logs/
+
+# Great Expectations generated reports
+ge_data_docs/
+
+# Secrets
+.env
