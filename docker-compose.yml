@@ -1,0 +1,212 @@
+# Airflow config
+x-airflow-common: &airflow-common
+  build:
+    context: .
+    dockerfile: airflow.Dockerfile
+  image: dsp-airflow:latest
+  environment:
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@db:5432/airflow
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api-server:8080/execution/
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    AIRFLOW__CORE__INTERNAL_API_SECRET_KEY: ${AIRFLOW_SECRET_KEY}
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_SECRET_KEY}
+    AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.session,airflow.api.auth.backend.basic_auth
+    AIRFLOW_CONN_APP_DB: postgresql://dsp_admin:${POSTGRES_PASSWORD}@db:5432/dsp_predictions
+    API_URL: http://api:8000
+    TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL}
+    ML_ALERTS_WEBHOOK_URL: ${ML_ALERTS_WEBHOOK_URL}
+    DATA_DOCS_BASE_URL: ${DATA_DOCS_BASE_URL:-http://localhost:8081}
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./logs:/opt/airflow/logs
+    - ./data:/opt/airflow/data
+    - ./ge_data_docs:/opt/airflow/ge_data_docs
+  depends_on:
+    db:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+
+  # PostgreSQL
+  db:
+    image: postgres:17
+    container_name: dsp_db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # FastAPI
+  api:
+    build: ./model_service
+    container_name: dsp_api
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  # Streamlit
+  webapp:
+    build: ./webapp
+    container_name: dsp_webapp
+    env_file:
+      - .env
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+# Airflow init
+  airflow-init:
+    <<: *airflow-common
+    container_name: dsp_airflow_init
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        airflow db migrate && \
+        airflow connections add 'app_db' \
+          --conn-uri 'postgresql://dsp_admin:${POSTGRES_PASSWORD}@db:5432/dsp_predictions' || true 
+    restart: "no"
+
+  # Airflow webserver
+  airflow-api-server:
+    <<: *airflow-common
+    container_name: dsp_airflow_api_server
+    command: airflow api-server --port 8080
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/v2/version"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Airflow DAG processor
+  airflow-dag-processor:
+    <<: *airflow-common
+    container_name: dsp_airflow_dag_processor
+    command: airflow dag-processor
+    depends_on:
+      db:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Airflow scheduler
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: dsp_airflow_scheduler
+    command: airflow scheduler
+    depends_on:
+      db:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --hostname \"$${HOSTNAME}\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Grafana
+  grafana:
+    image: grafana/grafana:latest
+    container_name: dsp_grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      # Placeholder defaults so the Teams contact points always have a non-empty
+      # url and Grafana boots even when no real webhook is configured. Set the
+      # real webhooks in .env to actually deliver alerts.
+      TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL:-https://example.com/teams-webhook-not-configured}
+      ML_ALERTS_WEBHOOK_URL: ${ML_ALERTS_WEBHOOK_URL:-https://example.com/ml-webhook-not-configured}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards
+      - ./grafana/provisioning/alerting:/etc/grafana/provisioning/alerting
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # nginx
+  nginx:
+    image: nginx:alpine
+    container_name: dsp_nginx
+    ports:
+      - "8081:80"
+    volumes:
+      - ./ge_data_docs:/usr/share/nginx/html:ro
+    restart: unless-stopped
+
+  # MLflow tracking server + model registry
+  mlflow:
+    build:
+      context: .
+      dockerfile: mlflow.Dockerfile
+    container_name: dsp_mlflow
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri postgresql://mlflow:mlflow@db:5432/mlflow
+      --artifacts-destination /mlflow/artifacts
+      --serve-artifacts
+      --allowed-hosts mlflow:5000,localhost:5000,127.0.0.1:5000,localhost:5001
+    ports:
+      # host 5001 -> container 5000 (macOS reserves host port 5000 for AirPlay)
+      - "5001:5000"
+    volumes:
+      - mlflow_artifacts:/mlflow/artifacts
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  grafana_data:
+  mlflow_artifacts:
